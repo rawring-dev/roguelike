@@ -23,7 +23,7 @@ const Screen = enum(u8) {
     how_to_play,
 };
 
-const screen_to: std.EnumArray(Screen, ScreenDisplayType) = .init(.{
+const screen_types: std.EnumArray(Screen, ScreenDisplayType) = .init(.{
     .title = ScreenDisplayType{ .buttons = .{
         .back = Screen.title,
         .buttons = &.{
@@ -42,7 +42,7 @@ cursor: u8,
 screen: Screen,
 
 pub fn update(self: *Self, state: *State, pressed: u8) void {
-    switch (screen_to.get(self.screen)) {
+    switch (screen_types.get(self.screen)) {
         .gameplay => {
             state.update();
         },
