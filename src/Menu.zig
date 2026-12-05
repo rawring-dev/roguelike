@@ -3,12 +3,25 @@ const std = @import("std");
 const State = @import("State.zig");
 const w4 = @import("wasm4.zig");
 
-const Button = struct {
+const MenuButton = struct {
     name: []const u8,
     to: Screen,
     fn init(name: []const u8, to: Screen) Button {
-        return Button{ .name = name, .to = to };
+        return Button{ .menu_button = MenuButton{ .name = name, .to = to } };
     }
+};
+
+const Slider = struct {
+    name: []const u8,
+
+    fn init(name: []const u8) Button {
+        return Button{ .slider = Slider{ .name = name } };
+    }
+};
+
+const Button = union(enum) {
+    menu_button: MenuButton,
+    slider: Slider,
 };
 
 const ScreenDisplayType = union(enum) {
@@ -21,14 +34,17 @@ const Screen = enum(u8) {
     title,
     game,
     how_to_play,
+    palette,
+    color_picker,
 };
 
 const screen_types: std.EnumArray(Screen, ScreenDisplayType) = .init(.{
     .title = ScreenDisplayType{ .buttons = .{
         .back = Screen.title,
         .buttons = &.{
-            Button.init("start", Screen.game),
-            Button.init("how to play", Screen.how_to_play),
+            MenuButton.init("start", Screen.game),
+            MenuButton.init("how to play", Screen.how_to_play),
+            MenuButton.init("palette", Screen.palette),
         },
     } },
     .game = ScreenDisplayType.gameplay,
@@ -36,10 +52,44 @@ const screen_types: std.EnumArray(Screen, ScreenDisplayType) = .init(.{
         .back = Screen.title,
         .text = "Press \x80 to melee.",
     } },
+    .palette = ScreenDisplayType{
+        .buttons = .{ .back = .title, .buttons = &.{
+            MenuButton.init("color 1", Screen.color_picker),
+            MenuButton.init("color 2", Screen.color_picker),
+            MenuButton.init("color 3", Screen.color_picker),
+            MenuButton.init("color 4", Screen.color_picker),
+        } },
+    },
+    .color_picker = ScreenDisplayType{ .buttons = .{
+        .back = Screen.palette,
+        .buttons = &.{
+            Slider.init("red"),
+            Slider.init("green"),
+            Slider.init("blue"),
+        },
+    } },
 });
+const ColorComponent = enum(u2) {
+    r,
+    g,
+    b,
+};
+fn getPaletteColor(color: u2, component: ColorComponent) u8 {
+    const current_color = w4.PALETTE[color];
+    return @truncate(current_color >> (@as(u5, 2 - @intFromEnum(component)) * 8));
+}
+fn setPaletteColor(color: u2, component: ColorComponent, new_color: u8) void {
+    var current_color = w4.PALETTE[color];
+    const shift = (@as(u5, 2 - @intFromEnum(component)) * 8);
+    const mask = ~(@as(u32, 0xff) << shift);
+    current_color &= mask;
+    current_color |= @as(u32, new_color) << shift;
+    w4.PALETTE[color] = current_color;
+}
 
 cursor: u8,
 screen: Screen,
+selected_color: u2 = undefined,
 
 pub fn update(self: *Self, state: *State, pressed: u8) void {
     switch (screen_types.get(self.screen)) {
@@ -76,19 +126,74 @@ pub fn update(self: *Self, state: *State, pressed: u8) void {
                 } else {
                     w4.DRAW_COLORS.* = unselected_color;
                 }
-                w4.text(
-                    button.name,
-                    centerText(button.name.len),
-                    @intCast(i * w4.FONT_SIZE + button_offset),
-                );
+                switch (button) {
+                    .menu_button => |menu_button| {
+                        w4.text(
+                            menu_button.name,
+                            centerText(menu_button.name.len),
+                            @intCast(i * w4.FONT_SIZE + button_offset),
+                        );
+                    },
+                    .slider => |slider| {
+                        const value = switch (self.screen) {
+                            Screen.color_picker => blk: {
+                                break :blk getPaletteColor(self.selected_color, @enumFromInt(i));
+                            },
+                            else => @panic("unexpected slider"),
+                        };
+                        var buf: [w4.SCREEN_SIZE / w4.FONT_SIZE]u8 = undefined;
+                        const new_name = std.fmt.bufPrint(&buf, "\x84 {s}:{x} \x85", .{ slider.name, value }) catch "[DBG]No Space Left!";
+                        w4.text(
+                            new_name,
+                            centerText(new_name.len),
+                            @intCast(i * w4.FONT_SIZE + button_offset),
+                        );
+                    },
+                }
             }
             if (pressed & w4.BUTTON_1 != 0) {
-                self.screen = menu.buttons[self.cursor].to;
-                self.cursor = 0;
+                const button = menu.buttons[self.cursor];
+                if (button == .menu_button) {
+                    if (self.screen == Screen.palette) {
+                        self.selected_color = @truncate(self.cursor);
+                    }
+                    self.screen = button.menu_button.to;
+                    self.cursor = 0;
+                }
             }
             if (pressed & w4.BUTTON_2 != 0) {
                 self.screen = menu.back;
                 self.cursor = 0;
+            }
+            if (pressed & w4.BUTTON_LEFT != 0) {
+                const button = menu.buttons[self.cursor];
+                if (button == .slider) {
+                    if (self.screen == .color_picker) {
+                        setPaletteColor(
+                            self.selected_color,
+                            @enumFromInt(self.cursor),
+                            getPaletteColor(
+                                self.selected_color,
+                                @enumFromInt(self.cursor),
+                            ) -% 1,
+                        );
+                    }
+                }
+            }
+            if (pressed & w4.BUTTON_RIGHT != 0) {
+                const button = menu.buttons[self.cursor];
+                if (button == .slider) {
+                    if (self.screen == .color_picker) {
+                        setPaletteColor(
+                            self.selected_color,
+                            @enumFromInt(self.cursor),
+                            getPaletteColor(
+                                self.selected_color,
+                                @enumFromInt(self.cursor),
+                            ) +% 1,
+                        );
+                    }
+                }
             }
             if (pressed & w4.BUTTON_DOWN != 0) {
                 self.cursor += 1;
