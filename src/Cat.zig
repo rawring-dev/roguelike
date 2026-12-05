@@ -8,9 +8,10 @@ const BulletsInterface = @import("bullets_interface.zig").Interface;
 const YarnBulletsInterface = BulletsInterface(YarnBullets, BulletYarn);
 const math = @import("math.zig");
 const dda = @import("dda.zig");
-const collision = @import("collision.zig");
 const pathfinding = @import("pathfinding.zig");
 const BitMap = @import("dungeon_generation.zig").BitMap;
+const collision = @import("collision.zig");
+const Health = @import("health.zig").Health;
 
 const sprite = [16]u8{
     0b00_00_01_00, 0b00_00_01_00,
@@ -44,7 +45,7 @@ path: [max_path]pathfinding.Cell = undefined,
 path_len: usize = 0,
 path_index: usize = 0,
 repath_timer: u32 = 0,
-health: f32 = max_health,
+health: Health(Self) = .{ .health = max_health },
 
 pub fn init(x: i32, y: i32) Self {
     return .{ .x = @floatFromInt(x), .y = @floatFromInt(y), .bullet_timer = 0 };
@@ -83,6 +84,7 @@ pub fn update(
     );
 
     self.bullet_timer -|= 1;
+    self.health.tick();
 
     if (can_see) {
         self.path_len = 0;
@@ -177,10 +179,13 @@ fn tile_of(world_x: f32, world_y: f32, tile_size: f32) pathfinding.Cell {
     };
 }
 
-// returns true if this entity died
-pub fn damage(self: *Self, points: f32) bool {
-    self.health -= points;
-    return self.health <= 0;
+pub fn getCollisionRect(self: *const Self) collision.Rect {
+    return collision.Rect{
+        .x = self.x,
+        .y = self.y,
+        .w = 8,
+        .h = 8,
+    };
 }
 
 pub fn draw(self: *const Self, camera_x: i32, camera_y: i32) void {
