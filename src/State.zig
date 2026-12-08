@@ -57,15 +57,27 @@ pub fn update(self: *Self) void {
     const yarn_bullets_interface = BulletsInterface(YarnBullets, BulletYarn){ .ptr = &self.yarn_bullets, .vtable = &.{
         .append = &YarnBullets.append,
     } };
-    for (self.cats.items) |*cat| {
-        cat.update(
-            self.player.x,
-            self.player.y,
-            yarn_bullets_interface,
-            &self.blockers,
-            &self.pathfinder,
-            TILE_SIZE_F,
-        );
+    {
+        var i: usize = 0;
+        while (i < self.cats.items.len) {
+            const cat = &self.cats.items[i];
+            cat.update(
+                self.player.x,
+                self.player.y,
+                yarn_bullets_interface,
+                &self.blockers,
+                &self.pathfinder,
+                TILE_SIZE_F,
+            );
+            var iter_next: bool = true;
+            if (self.player.getDamageRect()) |player_damage_rect| {
+                if (cat.health.damageFromRect(player_damage_rect, Player.damage) == .dead) {
+                    _ = self.cats.swapRemove(i);
+                    iter_next = false;
+                }
+            }
+            if (iter_next) i += 1;
+        }
     }
     {
         var iter = self.yarn_bullets.iterator();
@@ -80,9 +92,11 @@ pub fn update(self: *Self) void {
             if (collision.overlaps_solid(&self.blockers, bullet_rect, TILE_SIZE_F)) {
                 iter.removeCurrent();
             }
-            const player_rect = self.player.collisionRect();
+            const player_rect = self.player.getCollisionRect();
             if (bullet_rect.overlaps(player_rect)) {
-                self.player.damage(BulletYarn.damage);
+                const player_aliveness = self.player.health.damage(BulletYarn.damage);
+                // TODO
+                _ = player_aliveness;
                 iter.removeCurrent();
             }
         }
