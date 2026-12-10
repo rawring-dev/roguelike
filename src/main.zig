@@ -57,6 +57,6 @@ export fn update() void {
     } else {
         const pressed = w4.GAMEPAD1.* & ~last_down;
         last_down = w4.GAMEPAD1.*;
-        if (menu.update(pressed)) state.update();
+        if (menu.update(pressed, w4.GAMEPAD1.*)) state.update();
     }
 }

@@ -5,6 +5,7 @@ const SELECTED_COLOR = 3;
 const UNSELECTED_COLOR = 2;
 const SELECT_BUTTON = w4.BUTTON_1;
 const BACK_BUTTON = w4.BUTTON_2;
+const SLIDER_MODIFER_BUTTON = w4.BUTTON_1;
 
 pub const ColorComponent = enum(u2) {
     r,
@@ -119,26 +120,50 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
             };
         }
         pub const FormatValuePointer = union(enum) {
-            int: IntFormatValue(*i32),
-            byte: IntFormatValue(*u8),
-            float: FloatFormatValue(*f32),
+            int: struct { value: IntFormatValue(*i32), min: i32 = std.math.minInt(i32), max: i32 = std.math.maxInt(i32) },
+            byte: struct { value: IntFormatValue(*u8), min: u8 = 0, max: u8 = std.math.maxInt(u8) },
+            float: struct { value: FloatFormatValue(*f32), min: f32, max: f32 },
             boolean: BoolFormatValue(*bool),
 
             fn handleSliderAction(value: *const FormatValuePointer, action: SliderAction) void {
                 switch (value.*) {
                     .int => |int| switch (action) {
-                        .increment => int.value.* +%= 1,
-                        .decrement => int.value.* -%= 1,
+                        .increment => if (int.value.value.* >= int.max) {
+                            int.value.value.* = int.min;
+                        } else {
+                            int.value.value.* +%= 1;
+                        },
+                        .decrement => if (int.value.value.* <= int.min) {
+                            int.value.value.* = int.max;
+                        } else {
+                            int.value.value.* -%= 1;
+                        },
                         .none => {},
                     },
                     .byte => |byte| switch (action) {
-                        .increment => byte.value.* +%= 1,
-                        .decrement => byte.value.* -%= 1,
+                        .increment => if (byte.value.value.* >= byte.max) {
+                            byte.value.value.* = byte.min;
+                        } else {
+                            byte.value.value.* +%= 1;
+                        },
+                        .decrement => if (byte.value.value.* <= byte.min) {
+                            byte.value.value.* = byte.max;
+                        } else {
+                            byte.value.value.* -%= 1;
+                        },
                         .none => {},
                     },
                     .float => |float| switch (action) {
-                        .increment => float.value.* += 1,
-                        .decrement => float.value.* -= 1,
+                        .increment => if (float.value.value.* >= float.max) {
+                            float.value.value.* = float.min;
+                        } else {
+                            float.value.value.* += 1;
+                        },
+                        .decrement => if (float.value.value.* <= float.min) {
+                            float.value.value.* = float.max;
+                        } else {
+                            float.value.value.* -= 1;
+                        },
                         .none => {},
                     },
                     .boolean => |boolean| switch (action) {
@@ -156,9 +181,9 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
             boolean: BoolFormatValue(bool),
             fn fromPointerValue(value: FormatValuePointer) FormatValue {
                 switch (value) {
-                    .int => |int| return .{ .int = formatValueFromPointer(i32, IntFormatValue, int) },
-                    .byte => |byte| return .{ .byte = formatValueFromPointer(u8, IntFormatValue, byte) },
-                    .float => |float| return .{ .float = formatValueFromPointer(f32, FloatFormatValue, float) },
+                    .int => |int| return .{ .int = formatValueFromPointer(i32, IntFormatValue, int.value) },
+                    .byte => |byte| return .{ .byte = formatValueFromPointer(u8, IntFormatValue, byte.value) },
+                    .float => |float| return .{ .float = formatValueFromPointer(f32, FloatFormatValue, float.value) },
                     .boolean => |boolean| return .{ .boolean = formatValueFromPointer(bool, BoolFormatValue, boolean) },
                 }
             }
@@ -207,7 +232,7 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
                         .on_off => if (boolean.value) "on" else "off",
                         .one_zero => if (boolean.value) "1" else "0",
                     };
-                    w.print("\x84 {s}:{s} \x85:", .{ slider_name, text }) catch {};
+                    w.print("\x84 {s}:{s} \x85", .{ slider_name, text }) catch {};
                     return w.buffered();
                 },
             }
@@ -217,7 +242,8 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
             none,
             increment,
             decrement,
-            fn get(gamepad: u8) SliderAction {
+            fn get(pressed: u8, down: u8) SliderAction {
+                const gamepad = if (down & SLIDER_MODIFER_BUTTON != 0) down else pressed;
                 return if (gamepad & w4.BUTTON_LEFT != 0) .decrement else if (gamepad & w4.BUTTON_RIGHT != 0) .increment else .none;
             }
         };
@@ -238,9 +264,15 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
             }
         };
 
+        pub const ActionButton = struct {
+            name: []const u8,
+            handler: *const fn (button_index: usize) void,
+        };
+
         pub const MenuItem = union(enum) {
             screen_button: ScreenButton,
             slider: Slider,
+            action_button: ActionButton,
         };
 
         pub const ScreenDisplayType = union(enum) {
@@ -250,7 +282,7 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
             paletteChanger: struct { back: Screen },
         };
 
-        pub fn update(self: *Self, pressed: u8) bool {
+        pub fn update(self: *Self, pressed: u8, down: u8) bool {
             switch (self.screen_types.get(self.screen)) {
                 .gameplay => {
                     return true;
@@ -275,13 +307,15 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
                         );
                     }
 
-                    self.handleMenuItems(menu.menu_items, button_offset, pressed);
+                    self.handleMenuItems(menu.menu_items, button_offset, pressed, down);
 
                     if (pressed & SELECT_BUTTON != 0) {
                         const menu_item = menu.menu_items[self.cursor];
                         if (menu_item == .screen_button) {
                             self.screen = menu_item.screen_button.to;
                             self.cursor = 0;
+                        } else if (menu_item == .action_button) {
+                            menu_item.action_button.handler(self.cursor);
                         }
                     }
                     if (pressed & BACK_BUTTON != 0) {
@@ -338,7 +372,7 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
                     }
 
                     const menu = palette_screen_types.get(palette_private_screen).menu_list;
-                    self.handleMenuItems(menu.menu_items, 0, pressed);
+                    self.handleMenuItems(menu.menu_items, 0, pressed, down);
 
                     // draw sample colors at the bottom of the screen
                     const rect_size = w4.SCREEN_SIZE / 4;
@@ -354,7 +388,7 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
         }
 
         /// NOTE: doesn't handle BUTTON_1 or BUTTON_2
-        fn handleMenuItems(self: *Self, menu_items: []const MenuItem, item_offset: u32, pressed: u8) void {
+        fn handleMenuItems(self: *Self, menu_items: []const MenuItem, item_offset: u32, pressed: u8, down: u8) void {
             if (pressed & w4.BUTTON_DOWN != 0) {
                 self.cursor += 1;
                 if (self.cursor >= menu_items.len) {
@@ -384,16 +418,23 @@ pub fn Menu(Screen: type, title_text: []const u8, title_color: u4) type {
                             @intCast(i * w4.FONT_SIZE + item_offset),
                         );
                     },
+                    .action_button => |action_button| {
+                        w4.text(
+                            action_button.name,
+                            centerText(action_button.name.len),
+                            @intCast(i * w4.FONT_SIZE + item_offset),
+                        );
+                    },
                     .slider => |slider| {
                         var buf: [w4.SCREEN_SIZE / w4.FONT_SIZE]u8 = undefined;
                         const text = switch (slider.value) {
                             .custom => |custom| custom: {
-                                const action: SliderAction = if (self.cursor == i) .get(pressed) else .none;
+                                const action: SliderAction = if (self.cursor == i) .get(pressed, down) else .none;
                                 const value = custom.handler(custom.user_data, i, action);
                                 break :custom printSlider(&buf, slider.name, value);
                             },
                             .normal => |value| normal: {
-                                const action: SliderAction = if (self.cursor == i) .get(pressed) else .none;
+                                const action: SliderAction = if (self.cursor == i) .get(pressed, down) else .none;
                                 value.handleSliderAction(action);
                                 break :normal printSlider(&buf, slider.name, FormatValue.fromPointerValue(value));
                             },
